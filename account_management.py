@@ -76,6 +76,53 @@ def _audit(actor: str, customer_id, action: str, details=None):
         pass
 
 
+def _migrate_legacy_accounts(legacy_users):
+    """Import pre-existing Secrets learners as pending customer records.
+
+    Admin and Parth Sharma remain internal accounts. Other legacy learners are
+    provisioned as pending customers so the administrator must set their dates
+    and confirm access before they can continue learning.
+    """
+    client = _client()
+    if client is None:
+        return
+    for legacy_name, legacy_password in (legacy_users or {}).items():
+        username = str(legacy_name).strip()
+        if not username or username.casefold() == ADMIN_USERNAME.casefold():
+            continue
+        try:
+            exists = client.table("academy_accounts").select("id").eq(
+                "username", username
+            ).limit(1).execute().data
+            if exists:
+                continue
+            internal = username == "Parth Sharma"
+            account_type = "internal" if internal else "customer"
+            client.table("academy_accounts").insert({
+                "username": username, "full_name": username,
+                "password_hash": _hash_password(str(legacy_password)),
+                "role": "learner", "account_type": account_type, "is_active": True,
+            }).execute()
+            if not internal:
+                account = client.table("academy_accounts").select("id").eq(
+                    "username", username
+                ).single().execute().data
+                today = date.today().isoformat()
+                client.table("academy_subscriptions").insert({
+                    "customer_id": account["id"], "plan": "Custom",
+                    "start_date": today, "expiry_date": today,
+                    "amount_paid": 0, "payment_status": "Pending",
+                    "payment_method": "Other", "transaction_reference": "",
+                    "course_access": ["Canadian French"],
+                    "account_status": "Pending Payment",
+                    "admin_notes": "Migrated legacy account. Administrator must set payment and membership dates before access.",
+                }).execute()
+        except Exception:
+            # Keep migration idempotent and let an administrator repair a
+            # partially migrated account from the customer management page.
+            continue
+
+
 def authenticate(username: str, password: str, legacy_users=None):
     """Authenticate DB accounts; migrate a legacy Secrets account on first login."""
     username = (username or "").strip()
@@ -91,6 +138,8 @@ def authenticate(username: str, password: str, legacy_users=None):
             if row:
                 if not row.get("is_active") or not _verify_password(password, row["password_hash"]):
                     return None
+                if row.get("role") == "admin":
+                    _migrate_legacy_accounts(legacy_users)
                 return {k: row[k] for k in ("id", "username", "full_name", "role", "account_type")}
         except Exception:
             return None
@@ -126,6 +175,8 @@ def authenticate(username: str, password: str, legacy_users=None):
                         "account_status": "Pending Payment",
                         "admin_notes": "Migrated legacy account. Administrator must set payment and membership dates before access.",
                     }).execute()
+                if is_admin:
+                    _migrate_legacy_accounts(legacy_users)
                 return row
             except Exception:
                 # Concurrent first login may have inserted the same account.
@@ -318,7 +369,8 @@ def update_customer(actor: str, customer_id: str, account_values: dict, subscrip
                 "username": new_username, "status": "logged_out", "logout_at": _now().isoformat()
             }).eq("username", old_username).eq("status", "active").is_("logout_at", "null").execute()
             client.table("learner_activity_events").update({"username": new_username}).eq("username", old_username).execute()
-        client.table("academy_subscriptions").update({
+        client.table("academy_subscriptions").upsert({
+            "customer_id": customer_id,
             "plan": subscription_values["plan"],
             "start_date": subscription_values["start_date"].isoformat(),
             "expiry_date": subscription_values["expiry_date"].isoformat(),
@@ -327,7 +379,7 @@ def update_customer(actor: str, customer_id: str, account_values: dict, subscrip
             "transaction_reference": subscription_values["transaction_reference"].strip(),
             "course_access": subscription_values["course_access"],
             "admin_notes": subscription_values["admin_notes"].strip(),
-        }).eq("customer_id", customer_id).execute()
+        }, on_conflict="customer_id").execute()
         _audit(actor, customer_id, "account_edited", {
             "username": account_values["username"].strip(),
             "expiry_date": subscription_values["expiry_date"].isoformat(),
