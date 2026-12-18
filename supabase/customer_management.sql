@@ -10,6 +10,7 @@ create table if not exists public.academy_accounts (
   password_hash text not null,
   role text not null default 'learner' check (role in ('admin','learner')),
   account_type text not null default 'customer' check (account_type in ('internal','legacy','customer')),
+  is_special_client boolean not null default false,
   country text not null default 'Other' check (country in ('India','Canada','Other')),
   is_active boolean not null default true,
   created_at timestamptz not null default now(),
@@ -80,3 +81,8 @@ grant all on public.academy_payments to service_role;
 grant all on public.academy_admin_audit to service_role;
 grant usage, select on sequence public.academy_payments_id_seq to service_role;
 grant usage, select on sequence public.academy_admin_audit_id_seq to service_role;
+
+
+-- Safe for projects where the base migration was already applied.
+alter table public.academy_accounts
+  add column if not exists is_special_client boolean not null default false;
