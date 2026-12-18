@@ -146,8 +146,9 @@ def get_account_access(username: str):
     """Return the authoritative membership decision for every learner request."""
     client = _client()
     if client is None:
+        legacy_courses = ("Canadian French", "Angolan Portuguese") if username == "Parth Sharma" else LIVE_COURSES
         return {"allowed": True, "status": "Legacy mode", "expiry_date": None,
-                "course_access": list(LIVE_COURSES), "account_type": "legacy"}
+                "course_access": list(legacy_courses), "account_type": "legacy"}
     try:
         account = client.table("academy_accounts").select(
             "id,role,account_type,is_active"
@@ -349,8 +350,6 @@ def manage_subscription(actor: str, customer_id: str, action: str, new_expiry=No
             update["account_status"] = "Active"
         if action == "Change subscription plan" and new_plan:
             update["plan"] = new_plan
-        if action == "Mark payment as received":
-            update["payment_status"] = "Received"
         if action == "Mark payment as pending":
             update["payment_status"] = "Pending"
         if action == "Mark payment as overdue":
@@ -532,7 +531,6 @@ def render_customer_management():
             edit_expiry = c3.date_input("Expiry date", value=date.fromisoformat(sub["expiry_date"]) if sub.get("expiry_date") else today)
             c1, c2 = st.columns(2)
             edit_amount = c1.number_input("Amount paid (₹)", min_value=0.0, value=float(sub.get("amount_paid") or 0), step=1.0)
-            edit_payment_status = c2.selectbox("Payment status", ["Received", "Pending", "Overdue"], index=["Received", "Pending", "Overdue"].index(sub.get("payment_status", "Pending")) if sub.get("payment_status") in ["Received", "Pending", "Overdue"] else 1)
             edit_method = st.selectbox("Payment method", ["UPI", "Bank transfer", "Cash", "Card", "Other"], index=["UPI", "Bank transfer", "Cash", "Card", "Other"].index(sub.get("payment_method", "Other")) if sub.get("payment_method") in ["UPI", "Bank transfer", "Cash", "Card", "Other"] else 4)
             edit_ref = st.text_input("Transaction reference", value=sub.get("transaction_reference", ""))
             edit_notes = st.text_area("Admin notes", value=sub.get("admin_notes", ""))
@@ -543,7 +541,7 @@ def render_customer_management():
             elif update_customer(st.session_state.active_user, selected_id,
                 {"full_name": edit_name, "username": edit_username, "country": edit_country},
                 {"plan": edit_plan, "start_date": edit_start, "expiry_date": edit_expiry,
-                 "amount_paid": edit_amount, "payment_status": edit_payment_status,
+                 "amount_paid": edit_amount,
                  "payment_method": edit_method, "transaction_reference": edit_ref,
                  "course_access": courses, "admin_notes": edit_notes}):
                 st.success("Customer details updated.")
@@ -561,7 +559,7 @@ def render_customer_management():
     st.subheader("Subscription controls")
     actions = ["Activate subscription", "Renew subscription", "Extend expiry date",
                "Change subscription plan", "Suspend account", "Reactivate account",
-               "Mark payment as received", "Mark payment as pending", "Mark payment as overdue",
+               "Mark payment as pending", "Mark payment as overdue",
                "Cancel subscription", "Expire subscription"]
     action = st.selectbox("Choose an administrative action", actions)
     new_expiry = st.date_input("New expiry date (for renew / extend)", value=date.fromisoformat(sub["expiry_date"]) if sub.get("expiry_date") else today + timedelta(days=30))
