@@ -17,6 +17,9 @@ from activity_tracking import (
     reset_learner_data, save_progress_snapshot, session_is_active,
     start_session, tracking_available,
 )
+from account_management import (
+    authenticate, get_account_access, get_management_data, render_customer_management,
+)
 
 st.set_page_config(
     page_title="Learn Language Academy by Parth",
@@ -83,11 +86,10 @@ except Exception:
 
 ADMIN_USERNAME = "Admin"
 
-if not configured_users:
+if not configured_users and not st.secrets.get("supabase"):
     st.title("🍀 Learn Language Academy by Parth")
-    st.error("No learner accounts are configured.")
-    st.markdown("Add learner accounts in Streamlit → App settings → Secrets:")
-    st.code('[users]\nAdmin = "YOUR_ADMIN_PASSWORD"\n"Parth Sharma" = "YOUR_LEARNER_PASSWORD"\n"User 2" = "ANOTHER_PASSWORD"', language="toml")
+    st.error("No account source is configured. Add the initial Admin account under [users] and configure Supabase.")
+    st.code('[users]\nAdmin = "SET_YOUR_ADMIN_PASSWORD"', language="toml")
     st.stop()
 
 if not st.session_state.get("active_user"):
@@ -100,11 +102,14 @@ if not st.session_state.get("active_user"):
         login_password = st.text_input("Password", type="password")
         login_submit = st.form_submit_button("Sign in", type="primary", use_container_width=True)
     if login_submit:
-        expected_password = configured_users.get(login_username.strip())
-        if expected_password is not None and hmac.compare_digest(str(expected_password), login_password):
-            username = login_username.strip()
-            st.session_state.active_user = username
-            is_admin_login = username.casefold() == ADMIN_USERNAME.casefold()
+        username = login_username.strip()
+        account = authenticate(username, login_password, configured_users)
+        if account:
+            st.session_state.active_user = account["username"]
+            st.session_state.active_role = account["role"]
+            st.session_state.account_type = account.get("account_type", "legacy")
+            st.session_state.account_id = account.get("id")
+            is_admin_login = account["role"] == "admin"
             if is_admin_login:
                 # Administrators monitor learners only; never initialise a learner course.
                 st.session_state.selected_language = ""
@@ -130,7 +135,7 @@ if not st.session_state.get("active_user"):
 # An administrator reset invalidates the learner's existing session. Force that
 # browser session back to login so old in-memory course state cannot be displayed.
 if (
-    st.session_state.active_user.casefold() != ADMIN_USERNAME.casefold()
+    st.session_state.get("active_role") != "admin"
     and st.session_state.get("activity_session_initialized")
     and st.session_state.get("activity_session_id")
     and not session_is_active(st.session_state.activity_session_id)
@@ -146,6 +151,25 @@ if (
     st.session_state.pop("active_user", None)
     st.session_state.activity_session_expired_notice = True
     st.rerun()
+
+# Enforce membership on every Streamlit request, not just by hiding navigation.
+if st.session_state.get("active_role") != "admin":
+    membership = get_account_access(st.session_state.active_user)
+    if not membership.get("allowed"):
+        st.title("Your membership does not currently allow access")
+        st.error(f"Subscription status: {membership.get('status', 'Unavailable')}")
+        if membership.get("expiry_date"):
+            st.caption(f"Membership expiry: {membership['expiry_date']}")
+        st.info("Please contact the administrator to activate or renew your access.")
+        if st.button("Sign out", type="primary"):
+            end_session(st.session_state.get("activity_session_id"), st.session_state.get("activity_session_started_at"))
+            for key in ("active_user", "active_role", "account_type", "account_id"):
+                st.session_state.pop(key, None)
+            st.rerun()
+        st.stop()
+    st.session_state.membership_status = membership.get("status")
+    st.session_state.membership_expiry = membership.get("expiry_date")
+    st.session_state.membership_courses = membership.get("course_access") or []
 
 # Record a durable login and keep a lightweight heartbeat while the learner is
 # using the app. The heartbeat runs every minute even during reading time.
@@ -709,7 +733,10 @@ def mark_lesson_complete(lesson_id):
 refresh_achievements()
 
 # Sidebar
-is_admin_user = st.session_state.active_user.casefold() == ADMIN_USERNAME.casefold()
+is_admin_user = (
+    st.session_state.get("active_role") == "admin"
+    and st.session_state.active_user.casefold() == ADMIN_USERNAME.casefold()
+)
 
 
 def sync_navigation_page():
@@ -722,10 +749,11 @@ def sync_navigation_page():
 # Ask them to choose an available course before rendering language-dependent UI.
 if not is_admin_user and st.session_state.get("selected_language") not in {
     name for name in available_learning_languages(st.session_state.active_user)
+    if name in st.session_state.get("membership_courses", available_learning_languages(st.session_state.active_user))
 }:
     st.title("🍀 Learn Language Academy")
     st.subheader("Choose your learning language")
-    available_languages = list(available_learning_languages(st.session_state.active_user))
+    available_languages = [name for name in available_learning_languages(st.session_state.active_user) if name in st.session_state.get("membership_courses", available_learning_languages(st.session_state.active_user))]
     chosen_language = st.radio("Available courses", available_languages, horizontal=True)
     st.caption("Your progress is kept separately for each learning language.")
     if st.button("Continue", type="primary", use_container_width=True):
@@ -738,6 +766,11 @@ if not is_admin_user and st.session_state.get("selected_language") not in {
 with st.sidebar:
     st.markdown("## 🍀 Learn Language Academy")
     st.caption(f"Signed in: {st.session_state.active_user}")
+    if not is_admin_user and st.session_state.get("account_type") == "customer":
+        st.caption(f"Subscription: {st.session_state.get('membership_status', 'Active')}")
+        expiry_value = st.session_state.get("membership_expiry")
+        st.caption(f"Membership expiry: {expiry_value or 'Not set'}")
+        st.caption("Contact the administrator for renewal.")
     if st.button("Sign out", use_container_width=True):
         username = st.session_state.active_user
         end_session(st.session_state.get("activity_session_id"), st.session_state.get("activity_session_started_at"))
@@ -746,14 +779,19 @@ with st.sidebar:
             for field in ("xp", "completed", "active_lesson", "practice_rounds", "practice_correct", "practice_total", "earned_achievements", "selected_language"):
                 st.session_state[f"learner_{username}_{field}"] = st.session_state.get(field, [] if field in ("completed", "earned_achievements") else 0)
         clear_transient_learning_state()
-        st.session_state.pop("active_user", None)
+        for key in ("active_user", "active_role", "account_type", "account_id", "membership_status", "membership_expiry", "membership_courses"):
+            st.session_state.pop(key, None)
         for key in ("xp", "completed", "active_lesson", "page", "practice_rounds", "practice_correct", "practice_total", "earned_achievements", "selected_language", "activity_session_id", "activity_session_started_at", "activity_session_initialized"):
             st.session_state.pop(key, None)
         st.rerun()
     st.markdown("---")
     if is_admin_user:
-        # The Admin account has one destination and no learner navigation or metrics.
-        st.radio("ADMINISTRATION", ["Admin Dashboard"], index=0, key="admin_only_navigation", disabled=True)
+        # Separate administrator destinations; no learner navigation is exposed.
+        st.radio(
+            "ADMINISTRATION",
+            ["Learner Activity Dashboard", "Customer & Subscription Management"],
+            key="admin_navigation",
+        )
     else:
         page_options = ["Home", "Learning Path", "Lesson", "Vocabulary", "Practice", "Achievements", "Settings"]
         # Keep the widget's value aligned when a page is changed by an in-page button.
@@ -937,13 +975,16 @@ def render_unified_lesson(lesson_id):
 # ---------------------------------------------------------------------
 # Pages
 # ---------------------------------------------------------------------
-page = "Admin Dashboard" if is_admin_user else st.session_state.page
+page = (
+    st.session_state.get("admin_navigation", "Learner Activity Dashboard")
+    if is_admin_user else st.session_state.page
+)
 if is_admin_user:
-    st.session_state.page = "Admin Dashboard"
+    st.session_state.page = page
 
-if page == "Admin Dashboard":
+if page in ("Admin Dashboard", "Learner Activity Dashboard"):
     page_header("ADMINISTRATION", "Learner activity dashboard", "Private administrator overview. Learners can only see their own learning space.")
-    if st.session_state.active_user.casefold() != ADMIN_USERNAME.casefold():
+    if st.session_state.get("active_role") != "admin":
         st.error("You do not have permission to view this page.")
     elif not tracking_available():
         st.warning("Durable activity tracking is not configured yet.")
@@ -957,7 +998,14 @@ if page == "Admin Dashboard":
         if data is None:
             st.error("Could not load learner activity data. Check the Supabase migration and Streamlit Secrets.")
         else:
-            learner_names = sorted(name for name in configured_users if name.casefold() != ADMIN_USERNAME.casefold())
+            managed_accounts = get_management_data()
+            managed_names = (managed_accounts or {}).get("all_usernames", [
+                row.get("username") for row in (managed_accounts or {}).get("accounts", [])
+            ])
+            learner_names = sorted(set(
+                [name for name in configured_users if name.casefold() != ADMIN_USERNAME.casefold()]
+                + [name for name in managed_names if name]
+            ))
             learner_set = set(learner_names)
             progress_rows = [row for row in data["progress"] if row.get("username") in learner_set]
             session_rows = [row for row in data["sessions"] if row.get("username") in learner_set]
@@ -1046,6 +1094,9 @@ if page == "Admin Dashboard":
                 } for row in selected_events[:100]], use_container_width=True, hide_index=True)
             else:
                 st.info("No learner accounts are configured yet. Add usernames and passwords under [users] in Streamlit Secrets.")
+
+elif page == "Customer & Subscription Management":
+    render_customer_management()
 
 elif page == "Home":
     username = st.session_state.active_user

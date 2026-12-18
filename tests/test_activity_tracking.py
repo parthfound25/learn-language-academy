@@ -48,19 +48,24 @@ class ActivityTrackingTests(unittest.TestCase):
     def test_admin_dashboard_uses_dedicated_admin_username_and_shows_learner_metrics(self):
         app = (ROOT / "app.py").read_text(encoding="utf-8")
         self.assertIn('ADMIN_USERNAME = "Admin"', app)
+        self.assertIn('st.session_state.get("active_role") == "admin"', app)
         self.assertIn('st.session_state.active_user.casefold() == ADMIN_USERNAME.casefold()', app)
-        self.assertIn('st.session_state.active_user.casefold() != ADMIN_USERNAME.casefold()', app)
+        self.assertIn('st.session_state.get("active_role") != "admin"', app)
         self.assertIn('st.session_state.page = "Admin Dashboard"', app)
         self.assertIn('if is_admin_user:', app)
-        self.assertIn('st.radio("ADMINISTRATION", ["Admin Dashboard"]', app)
+        self.assertIn('"Customer & Subscription Management"', app)
+        self.assertIn('"Learner Activity Dashboard"', app)
+        self.assertIn('elif page == "Customer & Subscription Management":', app)
         self.assertIn('st.session_state.selected_language = ""', app)
-        self.assertIn('preferred_language not in AVAILABLE_LEARNING_LANGUAGES', app)
+        self.assertIn('preferred_language not in available_learning_languages(username)', app)
         self.assertIn('Choose your learning language', app)
         self.assertIn('load_language_progress(st.session_state.active_user, chosen_language)', app)
         self.assertIn('if not is_admin_user:', app)
         self.assertNotIn('page_options.append("Admin Dashboard")', app)
         self.assertIn('name.casefold() != ADMIN_USERNAME.casefold()', app)
-        self.assertIn('"Parth Sharma" = "YOUR_LEARNER_PASSWORD"', app)
+        language_access = (ROOT / "language_access.py").read_text(encoding="utf-8")
+        self.assertIn('username == "Parth Sharma"', language_access)
+        self.assertIn('authenticate(username, login_password, configured_users)', app)
         for label in (
             "Login and logout history", "Lessons cleared", "Practice rounds",
             "Practice accuracy", "Total recorded learning time", "Recent learning activity",
