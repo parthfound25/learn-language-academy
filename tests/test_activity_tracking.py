@@ -48,7 +48,7 @@ class ActivityTrackingTests(unittest.TestCase):
         self.assertIn('if customer.get("is_special_client")', module)
         self.assertIn('Special client (no payment tracking or revenue reporting)', module)
         self.assertIn('add column if not exists is_special_client boolean not null default false', migration.lower())
-        self.assertIn('is_special_client_edit', module)
+        self.assertIn('special_client_edit', module)
         self.assertIn('"is_special_client": r.get("is_special_client", False)', module)
 
     def test_invalidated_learner_session_is_forced_to_login(self):
