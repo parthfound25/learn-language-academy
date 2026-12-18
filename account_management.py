@@ -297,7 +297,6 @@ def update_customer(actor: str, customer_id: str, account_values: dict, subscrip
             "start_date": subscription_values["start_date"].isoformat(),
             "expiry_date": subscription_values["expiry_date"].isoformat(),
             "amount_paid": float(subscription_values["amount_paid"]),
-            "payment_status": subscription_values["payment_status"],
             "payment_method": subscription_values["payment_method"],
             "transaction_reference": subscription_values["transaction_reference"].strip(),
             "course_access": subscription_values["course_access"],
