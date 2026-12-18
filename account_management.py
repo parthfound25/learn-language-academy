@@ -369,8 +369,14 @@ def update_customer(actor: str, customer_id: str, account_values: dict, subscrip
                 "username": new_username, "status": "logged_out", "logout_at": _now().isoformat()
             }).eq("username", old_username).eq("status", "active").is_("logout_at", "null").execute()
             client.table("learner_activity_events").update({"username": new_username}).eq("username", old_username).execute()
+        existing_subscription = client.table("academy_subscriptions").select(
+            "payment_status,account_status"
+        ).eq("customer_id", customer_id).limit(1).execute().data
+        previous_subscription = existing_subscription[0] if existing_subscription else {}
         client.table("academy_subscriptions").upsert({
             "customer_id": customer_id,
+            "payment_status": previous_subscription.get("payment_status", "Pending"),
+            "account_status": previous_subscription.get("account_status", "Pending Payment"),
             "plan": subscription_values["plan"],
             "start_date": subscription_values["start_date"].isoformat(),
             "expiry_date": subscription_values["expiry_date"].isoformat(),
