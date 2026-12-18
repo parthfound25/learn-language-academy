@@ -61,7 +61,8 @@ class ActivityTrackingTests(unittest.TestCase):
         self.assertIn('if not is_admin_user:', app)
         self.assertNotIn('page_options.append("Admin Dashboard")', app)
         self.assertIn('name.casefold() != ADMIN_USERNAME.casefold()', app)
-        self.assertIn('Parth Sharma', app)
+        language_access = (ROOT / "language_access.py").read_text(encoding="utf-8")
+        self.assertIn('username == "Parth Sharma"', language_access)
         self.assertIn('authenticate(username, login_password, configured_users)', app)
         for label in (
             "Login and logout history", "Lessons cleared", "Practice rounds",
