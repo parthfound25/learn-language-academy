@@ -712,29 +712,33 @@ def render_customer_management():
             st.rerun()
         else:
             st.error("Subscription action failed.")
-    with st.expander("Record a payment (does not renew subscription)"):
-        with st.form("record_payment_form"):
-            paid_amount = st.number_input("Amount received (₹)", min_value=0.01, step=1.0)
-            paid_on = st.date_input("Payment date", value=today)
-            paid_method = st.selectbox("Payment method", ["UPI", "Bank transfer", "Cash", "Card", "Other"], key="record_payment_method")
-            paid_reference = st.text_input("Transaction reference", key="record_payment_reference")
-            paid_notes = st.text_area("Payment notes", key="record_payment_notes")
-            record = st.form_submit_button("Confirm payment received")
-        if record:
-            if record_payment(st.session_state.active_user, selected_id, paid_amount, paid_on, paid_method, paid_reference, paid_notes):
-                st.success("Payment recorded. Subscription dates were not changed.")
-                st.rerun()
-            else:
-                st.error("Could not record payment.")
-    st.subheader("Payment history")
-    payments = [p for p in data["payments"] if p["customer_id"] == selected_id]
-    st.dataframe([{"Date": p["paid_on"], "Amount": p["amount"], "Method": p["payment_method"],
-                   "Reference": p.get("transaction_reference"), "Confirmed by": p["confirmed_by"],
-                   "Notes": p.get("notes")} for p in payments], use_container_width=True, hide_index=True)
+    if not selected.get("is_special_client"):
+        with st.expander("Record a payment (does not renew subscription)"):
+            with st.form("record_payment_form"):
+                paid_amount = st.number_input("Amount received (₹)", min_value=0.01, step=1.0)
+                paid_on = st.date_input("Payment date", value=today)
+                paid_method = st.selectbox("Payment method", ["UPI", "Bank transfer", "Cash", "Card", "Other"], key="record_payment_method")
+                paid_reference = st.text_input("Transaction reference", key="record_payment_reference")
+                paid_notes = st.text_area("Payment notes", key="record_payment_notes")
+                record = st.form_submit_button("Confirm payment received")
+            if record:
+                if record_payment(st.session_state.active_user, selected_id, paid_amount, paid_on, paid_method, paid_reference, paid_notes):
+                    st.success("Payment recorded. Subscription dates were not changed.")
+                    st.rerun()
+                else:
+                    st.error("Could not record payment.")
+        st.subheader("Payment history")
+        payments = [p for p in data["payments"] if p["customer_id"] == selected_id]
+        st.dataframe([{"Date": p["paid_on"], "Amount": p["amount"], "Method": p["payment_method"],
+                       "Reference": p.get("transaction_reference"), "Confirmed by": p["confirmed_by"],
+                       "Notes": p.get("notes")} for p in payments], use_container_width=True, hide_index=True)
+        else:
+        st.info("Special client: payment entry and payment history are disabled for this account.")
+
     import csv, io
     customer_csv = io.StringIO()
     customer_writer = csv.DictWriter(customer_csv, fieldnames=[
-        "customer_id", "full_name", "username", "country", "course_access",
+        "customer_id", "full_name", "username", "country", "is_special_client", "course_access",
         "plan", "start_date", "expiry_date", "amount_paid", "payment_status",
         "payment_method", "transaction_reference", "account_status", "admin_notes",
     ])
