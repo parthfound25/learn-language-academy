@@ -39,6 +39,18 @@ class ActivityTrackingTests(unittest.TestCase):
         self.assertIn('"status": "logged_out", "logout_at": now', module)
         self.assertIn("session_is_active(st.session_state.activity_session_id)", app)
 
+    def test_special_clients_are_excluded_from_payment_reporting(self):
+        module = (ROOT / "account_management.py").read_text(encoding="utf-8")
+        migration = (ROOT / "supabase" / "customer_management.sql").read_text(encoding="utf-8")
+        self.assertIn('"is_special_client": bool(values.get("is_special_client", False))', module)
+        self.assertIn('not r.get("is_special_client") and r.get("payment_status")', module)
+        self.assertIn('payments = [p for p in payments if p["customer_id"] not in special_ids]', module)
+        self.assertIn('if customer.get("is_special_client")', module)
+        self.assertIn('Special client (no payment tracking or revenue reporting)', module)
+        self.assertIn('add column if not exists is_special_client boolean not null default false', migration.lower())
+        self.assertIn('special_client_edit', module)
+        self.assertIn('"is_special_client": r.get("is_special_client", False)', module)
+
     def test_invalidated_learner_session_is_forced_to_login(self):
         app = (ROOT / "app.py").read_text(encoding="utf-8")
         self.assertIn("not session_is_active(st.session_state.activity_session_id)", app)

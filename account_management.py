@@ -260,7 +260,7 @@ def _account_rows():
     if client is None:
         return []
     return client.table("academy_accounts").select(
-        "id,username,full_name,country,created_at,role,account_type,is_active"
+        "id,username,full_name,country,created_at,role,account_type,is_active,is_special_client"
     ).eq("account_type", "customer").order("created_at", desc=True).limit(5000).execute().data or []
 
 
@@ -287,7 +287,8 @@ def create_customer(actor: str, values: dict):
         return False, "Select at least one course."
     if values["expiry_date"] < values["start_date"]:
         return False, "Expiry date cannot be before the subscription start date."
-    if values["payment_status"] == "Received" and float(values["amount_paid"]) <= 0:
+    if (not values.get("is_special_client") and values["payment_status"] == "Received"
+            and float(values["amount_paid"]) <= 0):
         return False, "Enter the confirmed amount received, or mark payment as pending."
     created_customer_id = None
     try:
@@ -296,6 +297,7 @@ def create_customer(actor: str, values: dict):
             "password_hash": _hash_password(values["password"]),
             "role": "learner", "account_type": "customer",
             "country": values["country"], "is_active": True,
+            "is_special_client": bool(values.get("is_special_client", False)),
         }).execute()
         account = client.table("academy_accounts").select("id").eq(
             "username", username
@@ -306,14 +308,15 @@ def create_customer(actor: str, values: dict):
             "start_date": values["start_date"].isoformat(),
             "expiry_date": values["expiry_date"].isoformat(),
             "amount_paid": float(values["amount_paid"]),
-            "payment_status": values["payment_status"],
+            "payment_status": "Pending" if values.get("is_special_client") else values["payment_status"],
             "payment_method": values["payment_method"],
             "transaction_reference": values["transaction_reference"].strip(),
             "course_access": values["course_access"],
-            "account_status": "Active" if values["payment_status"] == "Received" else "Pending Payment",
+            "account_status": "Active" if values.get("is_special_client") or values["payment_status"] == "Received" else "Pending Payment",
             "admin_notes": values["admin_notes"].strip(),
         }).execute()
-        if values["payment_status"] == "Received" and float(values["amount_paid"]) > 0:
+        if (not values.get("is_special_client") and values["payment_status"] == "Received"
+                and float(values["amount_paid"]) > 0):
             client.table("academy_payments").insert({
                 "customer_id": account["id"], "amount": float(values["amount_paid"]),
                 "paid_on": date.today().isoformat(), "payment_method": values["payment_method"],
@@ -360,6 +363,7 @@ def update_customer(actor: str, customer_id: str, account_values: dict, subscrip
             "full_name": account_values["full_name"].strip(),
             "username": new_username,
             "country": account_values["country"],
+            "is_special_client": bool(account_values.get("is_special_client", False)),
         }).eq("id", customer_id).execute()
         if old_username != new_username:
             # Progress and activity are username-keyed in the existing app.
@@ -463,6 +467,11 @@ def record_payment(actor: str, customer_id: str, amount: float, paid_on: date,
     if client is None or amount <= 0:
         return False
     try:
+        customer = client.table("academy_accounts").select("is_special_client").eq(
+            "id", customer_id
+        ).single().execute().data
+        if customer.get("is_special_client"):
+            return False
         payment = client.table("academy_payments").insert({
             "customer_id": customer_id, "amount": float(amount),
             "paid_on": paid_on.isoformat(), "payment_method": method,
@@ -502,9 +511,11 @@ def get_management_data():
             "role", "admin"
         ).limit(5000).execute().data or []
         subscriptions = _subscription_map()
+        special_ids = {r["id"] for r in accounts if r.get("is_special_client")}
         payments = client.table("academy_payments").select(
             "id,customer_id,amount,paid_on,payment_method,transaction_reference,confirmed_by,notes,created_at"
         ).order("paid_on", desc=True).limit(5000).execute().data or []
+        payments = [p for p in payments if p["customer_id"] not in special_ids]
         audits = client.table("academy_admin_audit").select(
             "id,customer_id,actor_username,action,details,created_at"
         ).order("created_at", desc=True).limit(2000).execute().data or []
@@ -547,7 +558,10 @@ def render_customer_management():
     active = sum(r["display_status"] in ("Active", "Expiring Soon") for r in joined)
     expired = sum(r["display_status"] == "Expired" for r in joined)
     suspended = sum(r["display_status"] == "Suspended" for r in joined)
-    pending = sum(r.get("payment_status") in ("Pending", "Overdue") for r in joined)
+    pending = sum(
+        not r.get("is_special_client") and r.get("payment_status") in ("Pending", "Overdue")
+        for r in joined
+    )
     expiring = sum(r["display_status"] == "Expiring Soon" for r in joined)
     month_key = today.strftime("%Y-%m")
     monthly = sum(float(p["amount"]) for p in data["payments"] if str(p["paid_on"]).startswith(month_key))
@@ -570,17 +584,26 @@ def render_customer_management():
             username = c2.text_input("Unique username")
             password = c1.text_input("Initial password (minimum 10 characters)", type="password")
             country = c2.selectbox("Country", ["India", "Canada", "Other"])
+            special_client = st.checkbox(
+                "Special client (no payment tracking or revenue reporting)",
+                help="Special clients can learn normally but are excluded from payment records and revenue totals."
+            )
             course_access = st.multiselect("Course access", list(LIVE_COURSES), default=["Canadian French"])
             c1, c2, c3 = st.columns(3)
             plan = c1.selectbox("Subscription plan", ["Monthly", "Quarterly", "Half-yearly", "Annual", "Custom"])
             start_date = c2.date_input("Subscription start date", value=today)
             expiry_date = c3.date_input("Subscription expiry date", value=today + timedelta(days=30))
             c1, c2 = st.columns(2)
-            amount = c1.number_input("Amount paid (₹)", min_value=0.0, step=1.0)
-            payment_status = c2.selectbox("Payment status", ["Received", "Pending", "Overdue"])
-            c1, c2 = st.columns(2)
-            payment_method = c1.selectbox("Payment method", ["UPI", "Bank transfer", "Cash", "Card", "Other"])
-            transaction_reference = c2.text_input("Payment reference / transaction ID")
+            if special_client:
+                amount, payment_status = 0.0, "Pending"
+                payment_method, transaction_reference = "Other", ""
+                st.info("Special client: payment details will not be requested or recorded.")
+            else:
+                amount = c1.number_input("Amount paid (₹)", min_value=0.0, step=1.0)
+                payment_status = c2.selectbox("Payment status", ["Received", "Pending", "Overdue"])
+                c1, c2 = st.columns(2)
+                payment_method = c1.selectbox("Payment method", ["UPI", "Bank transfer", "Cash", "Card", "Other"])
+                transaction_reference = c2.text_input("Payment reference / transaction ID")
             notes = st.text_area("Internal administrator notes")
             submitted = st.form_submit_button("CREATE CUSTOMER ACCOUNT", type="primary", use_container_width=True)
         if submitted:
@@ -589,7 +612,8 @@ def render_customer_management():
             else:
                 ok, message = create_customer(st.session_state.active_user, {
                     "full_name": full_name, "username": username, "password": password,
-                    "country": country, "course_access": course_access, "plan": plan,
+                    "country": country, "is_special_client": special_client,
+                    "course_access": course_access, "plan": plan,
                     "start_date": start_date, "expiry_date": expiry_date,
                     "amount_paid": amount, "payment_status": payment_status,
                     "payment_method": payment_method, "transaction_reference": transaction_reference,
@@ -617,7 +641,8 @@ def render_customer_management():
         "Customer ID": r["id"], "Name": r.get("full_name"), "Username": r.get("username"),
         "Country": r.get("country"), "Courses": ", ".join(r.get("course_access") or []),
         "Plan": r.get("plan"), "Expiry": r.get("expiry_date"),
-        "Payment": r.get("payment_status"), "Status": r["display_status"],
+        "Payment": "Special client" if r.get("is_special_client") else r.get("payment_status"),
+        "Status": r["display_status"],
     } for r in filtered], use_container_width=True, hide_index=True)
     if not joined:
         st.info("No customer accounts yet. Create the first account above.")
@@ -634,22 +659,34 @@ def render_customer_management():
             edit_name = c1.text_input("Full name", value=selected.get("full_name", ""))
             edit_username = c2.text_input("Username", value=selected.get("username", ""))
             edit_country = c1.selectbox("Country", ["India", "Canada", "Other"], index=["India", "Canada", "Other"].index(selected.get("country") or "Other"))
+            special_client_edit = st.checkbox(
+                "Special client (exclude from payment tracking and revenue)",
+                value=bool(selected.get("is_special_client")),
+                help="Existing payment history is retained securely but hidden from payment reports while this is enabled."
+            )
             courses = c2.multiselect("Course access", list(LIVE_COURSES), default=[x for x in (sub.get("course_access") or ["Canadian French"]) if x in LIVE_COURSES])
             c1, c2, c3 = st.columns(3)
             edit_plan = c1.selectbox("Plan", ["Monthly", "Quarterly", "Half-yearly", "Annual", "Custom"], index=["Monthly", "Quarterly", "Half-yearly", "Annual", "Custom"].index(sub.get("plan", "Monthly")) if sub.get("plan") in ["Monthly", "Quarterly", "Half-yearly", "Annual", "Custom"] else 0)
             edit_start = c2.date_input("Start date", value=date.fromisoformat(sub["start_date"]) if sub.get("start_date") else today)
             edit_expiry = c3.date_input("Expiry date", value=date.fromisoformat(sub["expiry_date"]) if sub.get("expiry_date") else today)
-            c1, c2 = st.columns(2)
-            edit_amount = c1.number_input("Amount paid (₹)", min_value=0.0, value=float(sub.get("amount_paid") or 0), step=1.0)
-            edit_method = st.selectbox("Payment method", ["UPI", "Bank transfer", "Cash", "Card", "Other"], index=["UPI", "Bank transfer", "Cash", "Card", "Other"].index(sub.get("payment_method", "Other")) if sub.get("payment_method") in ["UPI", "Bank transfer", "Cash", "Card", "Other"] else 4)
-            edit_ref = st.text_input("Transaction reference", value=sub.get("transaction_reference", ""))
+            if special_client_edit:
+                edit_amount = float(sub.get("amount_paid") or 0)
+                edit_method = sub.get("payment_method", "Other")
+                edit_ref = sub.get("transaction_reference", "")
+                st.info("Special client: payment fields are hidden and existing records are retained.")
+            else:
+                c1, c2 = st.columns(2)
+                edit_amount = c1.number_input("Amount paid (₹)", min_value=0.0, value=float(sub.get("amount_paid") or 0), step=1.0)
+                edit_method = c1.selectbox("Payment method", ["UPI", "Bank transfer", "Cash", "Card", "Other"], index=["UPI", "Bank transfer", "Cash", "Card", "Other"].index(sub.get("payment_method", "Other")) if sub.get("payment_method") in ["UPI", "Bank transfer", "Cash", "Card", "Other"] else 4)
+                edit_ref = c2.text_input("Transaction reference", value=sub.get("transaction_reference", ""))
             edit_notes = st.text_area("Admin notes", value=sub.get("admin_notes", ""))
             save_edit = st.form_submit_button("Save customer changes", type="primary")
         if save_edit:
             if not edit_name.strip() or not edit_username.strip() or edit_expiry < edit_start:
                 st.error("Check the required fields and subscription dates.")
             elif update_customer(st.session_state.active_user, selected_id,
-                {"full_name": edit_name, "username": edit_username, "country": edit_country},
+                {"full_name": edit_name, "username": edit_username, "country": edit_country,
+                 "is_special_client": special_client_edit},
                 {"plan": edit_plan, "start_date": edit_start, "expiry_date": edit_expiry,
                  "amount_paid": edit_amount,
                  "payment_method": edit_method, "transaction_reference": edit_ref,
@@ -681,29 +718,33 @@ def render_customer_management():
             st.rerun()
         else:
             st.error("Subscription action failed.")
-    with st.expander("Record a payment (does not renew subscription)"):
-        with st.form("record_payment_form"):
-            paid_amount = st.number_input("Amount received (₹)", min_value=0.01, step=1.0)
-            paid_on = st.date_input("Payment date", value=today)
-            paid_method = st.selectbox("Payment method", ["UPI", "Bank transfer", "Cash", "Card", "Other"], key="record_payment_method")
-            paid_reference = st.text_input("Transaction reference", key="record_payment_reference")
-            paid_notes = st.text_area("Payment notes", key="record_payment_notes")
-            record = st.form_submit_button("Confirm payment received")
-        if record:
-            if record_payment(st.session_state.active_user, selected_id, paid_amount, paid_on, paid_method, paid_reference, paid_notes):
-                st.success("Payment recorded. Subscription dates were not changed.")
-                st.rerun()
-            else:
-                st.error("Could not record payment.")
-    st.subheader("Payment history")
-    payments = [p for p in data["payments"] if p["customer_id"] == selected_id]
-    st.dataframe([{"Date": p["paid_on"], "Amount": p["amount"], "Method": p["payment_method"],
-                   "Reference": p.get("transaction_reference"), "Confirmed by": p["confirmed_by"],
-                   "Notes": p.get("notes")} for p in payments], use_container_width=True, hide_index=True)
+    if not selected.get("is_special_client"):
+        with st.expander("Record a payment (does not renew subscription)"):
+            with st.form("record_payment_form"):
+                paid_amount = st.number_input("Amount received (₹)", min_value=0.01, step=1.0)
+                paid_on = st.date_input("Payment date", value=today)
+                paid_method = st.selectbox("Payment method", ["UPI", "Bank transfer", "Cash", "Card", "Other"], key="record_payment_method")
+                paid_reference = st.text_input("Transaction reference", key="record_payment_reference")
+                paid_notes = st.text_area("Payment notes", key="record_payment_notes")
+                record = st.form_submit_button("Confirm payment received")
+            if record:
+                if record_payment(st.session_state.active_user, selected_id, paid_amount, paid_on, paid_method, paid_reference, paid_notes):
+                    st.success("Payment recorded. Subscription dates were not changed.")
+                    st.rerun()
+                else:
+                    st.error("Could not record payment.")
+        st.subheader("Payment history")
+        payments = [p for p in data["payments"] if p["customer_id"] == selected_id]
+        st.dataframe([{"Date": p["paid_on"], "Amount": p["amount"], "Method": p["payment_method"],
+                       "Reference": p.get("transaction_reference"), "Confirmed by": p["confirmed_by"],
+                       "Notes": p.get("notes")} for p in payments], use_container_width=True, hide_index=True)
+    else:
+        st.info("Special client: payment entry and payment history are disabled for this account.")
+
     import csv, io
     customer_csv = io.StringIO()
     customer_writer = csv.DictWriter(customer_csv, fieldnames=[
-        "customer_id", "full_name", "username", "country", "course_access",
+        "customer_id", "full_name", "username", "country", "is_special_client", "course_access",
         "plan", "start_date", "expiry_date", "amount_paid", "payment_status",
         "payment_method", "transaction_reference", "account_status", "admin_notes",
     ])
@@ -711,6 +752,7 @@ def render_customer_management():
     for r in joined:
         customer_writer.writerow({
             "customer_id": r["id"], "full_name": r.get("full_name"),
+            "is_special_client": r.get("is_special_client", False),
             "username": r.get("username"), "country": r.get("country"),
             "course_access": ", ".join(r.get("course_access") or []),
             "plan": r.get("plan"), "start_date": r.get("start_date"),
