@@ -786,8 +786,12 @@ with st.sidebar:
         st.rerun()
     st.markdown("---")
     if is_admin_user:
-        # The Admin account has an administration-only workspace.
-        st.radio("ADMINISTRATION", ["Admin Dashboard"], index=0, key="admin_only_navigation", disabled=True)
+        # Separate administrator destinations; no learner navigation is exposed.
+        st.radio(
+            "ADMINISTRATION",
+            ["Learner Activity Dashboard", "Customer & Subscription Management"],
+            key="admin_navigation",
+        )
     else:
         page_options = ["Home", "Learning Path", "Lesson", "Vocabulary", "Practice", "Achievements", "Settings"]
         # Keep the widget's value aligned when a page is changed by an in-page button.
@@ -971,11 +975,14 @@ def render_unified_lesson(lesson_id):
 # ---------------------------------------------------------------------
 # Pages
 # ---------------------------------------------------------------------
-page = "Admin Dashboard" if is_admin_user else st.session_state.page
+page = (
+    st.session_state.get("admin_navigation", "Learner Activity Dashboard")
+    if is_admin_user else st.session_state.page
+)
 if is_admin_user:
-    st.session_state.page = "Admin Dashboard"
+    st.session_state.page = page
 
-if page == "Admin Dashboard":
+if page in ("Admin Dashboard", "Learner Activity Dashboard"):
     page_header("ADMINISTRATION", "Learner activity dashboard", "Private administrator overview. Learners can only see their own learning space.")
     if st.session_state.get("active_role") != "admin":
         st.error("You do not have permission to view this page.")
@@ -1085,7 +1092,8 @@ if page == "Admin Dashboard":
                 } for row in selected_events[:100]], use_container_width=True, hide_index=True)
             else:
                 st.info("No learner accounts are configured yet. Add usernames and passwords under [users] in Streamlit Secrets.")
-    st.divider()
+
+elif page == "Customer & Subscription Management":
     render_customer_management()
 
 elif page == "Home":
