@@ -145,8 +145,9 @@ def get_account_access(username: str):
             return {"allowed": False, "status": "Suspended", "expiry_date": None,
                     "course_access": [], "account_type": account.get("account_type")}
         if account.get("account_type") in ("internal", "legacy"):
+            legacy_courses = ("Canadian French", "Angolan Portuguese") if username == "Parth Sharma" else LIVE_COURSES
             return {"allowed": True, "status": "Active", "expiry_date": None,
-                    "course_access": list(LIVE_COURSES), "account_type": account.get("account_type")}
+                    "course_access": list(legacy_courses), "account_type": account.get("account_type")}
         sub_result = client.table("academy_subscriptions").select(
             "course_access,expiry_date,account_status"
         ).eq("customer_id", account["id"]).limit(1).execute()
@@ -179,7 +180,7 @@ def _account_rows():
         return []
     return client.table("academy_accounts").select(
         "id,username,full_name,country,created_at,role,account_type,is_active"
-    ).neq("role", "admin").order("created_at", desc=True).limit(5000).execute().data or []
+    ).eq("account_type", "customer").order("created_at", desc=True).limit(5000).execute().data or []
 
 
 def _subscription_map():
@@ -223,6 +224,14 @@ def create_customer(actor: str, values: dict):
             "account_status": "Active" if values["payment_status"] == "Received" else "Pending Payment",
             "admin_notes": values["admin_notes"].strip(),
         }).execute()
+        if values["payment_status"] == "Received" and float(values["amount_paid"]) > 0:
+            client.table("academy_payments").insert({
+                "customer_id": account["id"], "amount": float(values["amount_paid"]),
+                "paid_on": date.today().isoformat(), "payment_method": values["payment_method"],
+                "transaction_reference": values["transaction_reference"].strip(),
+                "notes": "Initial payment recorded during account creation.",
+                "confirmed_by": actor,
+            }).execute()
         _audit(actor, account["id"], "account_created", {
             "username": username, "plan": values["plan"],
             "expiry_date": values["expiry_date"].isoformat(),
