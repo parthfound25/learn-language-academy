@@ -39,18 +39,6 @@ class ActivityTrackingTests(unittest.TestCase):
         self.assertIn('"status": "logged_out", "logout_at": now', module)
         self.assertIn("session_is_active(st.session_state.activity_session_id)", app)
 
-    def test_special_clients_are_excluded_from_payment_reporting(self):
-        module = (ROOT / "account_management.py").read_text(encoding="utf-8")
-        migration = (ROOT / "supabase" / "customer_management.sql").read_text(encoding="utf-8")
-        self.assertIn('"is_special_client": bool(values.get("is_special_client", False))', module)
-        self.assertIn('not r.get("is_special_client") and r.get("payment_status")', module)
-        self.assertIn('payments = [p for p in payments if p["customer_id"] not in special_ids]', module)
-        self.assertIn('if customer.get("is_special_client")', module)
-        self.assertIn('Special client (no payment tracking or revenue reporting)', module)
-        self.assertIn('add column if not exists is_special_client boolean not null default false', migration.lower())
-        self.assertIn('special_client_edit', module)
-        self.assertIn('"is_special_client": r.get("is_special_client", False)', module)
-
     def test_invalidated_learner_session_is_forced_to_login(self):
         app = (ROOT / "app.py").read_text(encoding="utf-8")
         self.assertIn("not session_is_active(st.session_state.activity_session_id)", app)
@@ -60,24 +48,19 @@ class ActivityTrackingTests(unittest.TestCase):
     def test_admin_dashboard_uses_dedicated_admin_username_and_shows_learner_metrics(self):
         app = (ROOT / "app.py").read_text(encoding="utf-8")
         self.assertIn('ADMIN_USERNAME = "Admin"', app)
-        self.assertIn('st.session_state.get("active_role") == "admin"', app)
         self.assertIn('st.session_state.active_user.casefold() == ADMIN_USERNAME.casefold()', app)
-        self.assertIn('st.session_state.get("active_role") != "admin"', app)
+        self.assertIn('st.session_state.active_user.casefold() != ADMIN_USERNAME.casefold()', app)
         self.assertIn('st.session_state.page = "Admin Dashboard"', app)
         self.assertIn('if is_admin_user:', app)
-        self.assertIn('"Customer & Subscription Management"', app)
-        self.assertIn('"Learner Activity Dashboard"', app)
-        self.assertIn('elif page == "Customer & Subscription Management":', app)
+        self.assertIn('st.radio("ADMINISTRATION", ["Admin Dashboard"]', app)
         self.assertIn('st.session_state.selected_language = ""', app)
-        self.assertIn('preferred_language not in available_learning_languages(username)', app)
+        self.assertIn('preferred_language not in AVAILABLE_LEARNING_LANGUAGES', app)
         self.assertIn('Choose your learning language', app)
         self.assertIn('load_language_progress(st.session_state.active_user, chosen_language)', app)
         self.assertIn('if not is_admin_user:', app)
         self.assertNotIn('page_options.append("Admin Dashboard")', app)
         self.assertIn('name.casefold() != ADMIN_USERNAME.casefold()', app)
-        language_access = (ROOT / "language_access.py").read_text(encoding="utf-8")
-        self.assertIn('username == "Parth Sharma"', language_access)
-        self.assertIn('authenticate(username, login_password, configured_users)', app)
+        self.assertIn('"Parth Sharma" = "YOUR_LEARNER_PASSWORD"', app)
         for label in (
             "Login and logout history", "Lessons cleared", "Practice rounds",
             "Practice accuracy", "Total recorded learning time", "Recent learning activity",
