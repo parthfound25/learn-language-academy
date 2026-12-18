@@ -6,8 +6,8 @@ Passwords are stored only as bcrypt hashes. Never return hashes to UI/export.
 from __future__ import annotations
 
 import bcrypt
+import re
 from datetime import date, datetime, timezone, timedelta
-from uuid import uuid4
 
 import streamlit as st
 from supabase import create_client
@@ -164,7 +164,7 @@ def get_account_access(username: str):
             return {"allowed": True, "status": "Active", "expiry_date": None,
                     "course_access": list(legacy_courses), "account_type": account.get("account_type")}
         sub_result = client.table("academy_subscriptions").select(
-            "course_access,expiry_date,account_status"
+            "course_access,start_date,expiry_date,account_status"
         ).eq("customer_id", account["id"]).limit(1).execute()
         sub = sub_result.data[0] if sub_result.data else None
         if not sub:
@@ -173,8 +173,12 @@ def get_account_access(username: str):
         status = sub["account_status"]
         expiry = date.fromisoformat(sub["expiry_date"]) if sub.get("expiry_date") else None
         today = date.today()
+        start = date.fromisoformat(sub["start_date"]) if sub.get("start_date") else None
         if status in ("Suspended", "Cancelled", "Pending Payment"):
             return {"allowed": False, "status": status, "expiry_date": expiry,
+                    "course_access": [], "account_type": "customer"}
+        if start and today < start:
+            return {"allowed": False, "status": "Pending Payment", "expiry_date": expiry,
                     "course_access": [], "account_type": "customer"}
         if expiry and expiry < today:
             return {"allowed": False, "status": "Expired", "expiry_date": expiry,
@@ -213,12 +217,16 @@ def create_customer(actor: str, values: dict):
         return False, "Supabase is not configured."
     if username.casefold() == ADMIN_USERNAME.casefold():
         return False, "That username is reserved."
-    if len(values["password"]) < 10:
-        return False, "Use a password with at least 10 characters."
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", username):
+        return False, "Use a username with 3–32 letters, numbers, dots, underscores or hyphens."
+    if len(values["password"]) < 10 or len(values["password"].encode("utf-8")) > 72:
+        return False, "Use a password with at least 10 characters and no more than 72 UTF-8 bytes."
     if not values.get("course_access"):
         return False, "Select at least one course."
     if values["expiry_date"] < values["start_date"]:
         return False, "Expiry date cannot be before the subscription start date."
+    if values["payment_status"] == "Received" and float(values["amount_paid"]) <= 0:
+        return False, "Enter the confirmed amount received, or mark payment as pending."
     try:
         client.table("academy_accounts").insert({
             "username": username, "full_name": values["full_name"].strip(),
@@ -277,7 +285,9 @@ def update_customer(actor: str, customer_id: str, account_values: dict, subscrip
         existing = client.table("academy_accounts").select("username").eq("id", customer_id).single().execute().data
         old_username = existing["username"]
         new_username = account_values["username"].strip()
-        if not new_username or subscription_values["expiry_date"] < subscription_values["start_date"]:
+        if (not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", new_username)
+                or not subscription_values.get("course_access")
+                or subscription_values["expiry_date"] < subscription_values["start_date"]):
             return False
         client.table("academy_accounts").update({
             "full_name": account_values["full_name"].strip(),
@@ -433,6 +443,8 @@ def render_customer_management():
         status = sub.get("account_status", "Pending Payment")
         if not account.get("is_active"):
             status = "Suspended"
+        elif sub.get("start_date") and date.fromisoformat(sub["start_date"]) > today:
+            status = "Pending Payment"
         elif status == "Active" and expiry and expiry < today:
             status = "Expired"
         elif status == "Active" and expiry and expiry <= today + timedelta(days=7):
