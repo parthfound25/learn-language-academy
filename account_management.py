@@ -419,6 +419,9 @@ def get_management_data():
         return None
     try:
         accounts = _account_rows()
+        all_accounts = client.table("academy_accounts").select("username,role").neq(
+            "role", "admin"
+        ).limit(5000).execute().data or []
         subscriptions = _subscription_map()
         payments = client.table("academy_payments").select(
             "id,customer_id,amount,paid_on,payment_method,transaction_reference,confirmed_by,notes,created_at"
@@ -426,8 +429,8 @@ def get_management_data():
         audits = client.table("academy_admin_audit").select(
             "id,customer_id,actor_username,action,details,created_at"
         ).order("created_at", desc=True).limit(2000).execute().data or []
-        return {"accounts": accounts, "subscriptions": subscriptions,
-                "payments": payments, "audits": audits}
+        return {"accounts": accounts, "all_usernames": [r["username"] for r in all_accounts],
+                "subscriptions": subscriptions, "payments": payments, "audits": audits}
     except Exception:
         return None
 
@@ -524,7 +527,13 @@ def render_customer_management():
         or query.casefold() in str(r.get("username", "")).casefold()
         or query.casefold() in str(r.get("id", "")).casefold()
     ) and (not status_filter or r["display_status"] in status_filter)]
-    filtered.sort(key=lambda r: r.get("created_at", ""), reverse=True)
+    sort_by = st.selectbox("Sort customers", ["Newest first", "Name A–Z", "Expiry date"])
+    if sort_by == "Name A–Z":
+        filtered.sort(key=lambda r: str(r.get("full_name", "")).casefold())
+    elif sort_by == "Expiry date":
+        filtered.sort(key=lambda r: r.get("expiry_date") or "9999-12-31")
+    else:
+        filtered.sort(key=lambda r: r.get("created_at", ""), reverse=True)
     st.dataframe([{
         "Customer ID": r["id"], "Name": r.get("full_name"), "Username": r.get("username"),
         "Country": r.get("country"), "Courses": ", ".join(r.get("course_access") or []),
