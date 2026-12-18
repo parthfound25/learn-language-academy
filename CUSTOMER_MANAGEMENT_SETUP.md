@@ -1,0 +1,41 @@
+# Manual customer and subscription management
+
+The administrator-only **Customer & Subscription Management** section lets the Admin account create customer logins, set course access and expiry dates, record payments collected outside the app, renew/suspend/reactivate accounts, reset passwords, and export customer/payment CSV files.
+
+## Required one-time setup
+
+1. Open the Supabase project used by this app.
+2. Run the complete SQL file `supabase/customer_management.sql` in the Supabase SQL Editor.
+3. In Streamlit Community Cloud → App settings → Secrets, keep the initial Admin login in the existing `[users]` section and configure the existing server-side Supabase section:
+
+```toml
+[users]
+Admin = "YOUR_EXISTING_ADMIN_PASSWORD"
+
+[supabase]
+url = "https://YOUR_PROJECT.supabase.co"
+service_role_key = "YOUR_SERVICE_ROLE_KEY"
+```
+
+Do not put real credentials in GitHub or chat. The service-role key must remain in Streamlit Secrets; it must never be sent to a browser or customer.
+
+## First login / legacy account migration
+
+On the first successful login after the migration, an existing account still configured in `[users]` is copied into `academy_accounts` with a bcrypt password hash. The plaintext password is not written to Supabase. The exact `Admin` username receives the administrator role. `Parth Sharma` remains an internal learner and keeps the Angolan Portuguese course rule. Other pre-existing Secrets accounts are retained as legacy learner accounts; new paying customers should be created through the administrator page.
+
+After Admin has successfully logged in once, the Admin account is authenticated from the hashed database record. You may then remove migrated learner entries from `[users]` when you have confirmed their new database login works. Keep the initial Admin Secrets entry until its first successful database migration is confirmed.
+
+## Manual operation
+
+- **Create customer:** choose username/password, country, Canadian French course access, plan, dates and initial payment status. Passwords are bcrypt-hashed and cannot be retrieved after creation. Deliver the password privately.
+- **Record payment:** use the payment-history form. It records the amount, date, method, reference and confirming administrator. It does not extend the expiry date or renew a subscription.
+- **Renew / extend:** select the action and enter the exact new expiry date. Learning progress is stored separately and is not reset.
+- **Suspend / reactivate / cancel / expire:** apply the action after checking the confirmation box. Access is checked server-side on each request.
+- **Password reset:** set a new password; deliver it privately.
+- **CSV exports:** customer and payment exports do not include password hashes or authentication secrets.
+
+## Security and access model
+
+The new account, subscription, payment and audit tables have RLS enabled and revoke direct access from `anon` and `authenticated`. The trusted Streamlit server accesses them with the server-side service-role key. All password values are stored as bcrypt hashes. The Admin dashboard checks the authenticated role; customer records are not exposed to learners. If a managed customer membership check fails, access is denied.
+
+The current public course offering is Canadian French. Angolan Portuguese remains restricted to the existing internal `Parth Sharma` learner account. No public registration, email registration, payment gateway or automatic collection is added.
