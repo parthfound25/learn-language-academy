@@ -21,9 +21,9 @@ Do not put real credentials in GitHub or chat. The service-role key must remain 
 
 ## First login / legacy account migration
 
-On the first successful login after the migration, an existing account still configured in `[users]` is copied into `academy_accounts` with a bcrypt password hash. The plaintext password is not written to Supabase. The exact `Admin` username receives the administrator role. `Parth Sharma` remains an internal learner and keeps the Angolan Portuguese course rule. Other pre-existing Secrets accounts are retained as legacy learner accounts; new paying customers should be created through the administrator page.
+On the first successful Admin login after the migration, existing accounts in `[users]` are imported into `academy_accounts` with bcrypt password hashes. The plaintext passwords are not written to Supabase. The exact `Admin` username receives the administrator role. `Parth Sharma` remains an internal learner and keeps the Angolan Portuguese course rule. Other existing learner accounts are created as managed customers with **Pending Payment** status and a placeholder expiry date; set their correct payment details and membership dates in the Admin page before restoring their access.
 
-After Admin has successfully logged in once, the Admin account is authenticated from the hashed database record. You may then remove migrated learner entries from `[users]` when you have confirmed their new database login works. Keep the initial Admin Secrets entry until its first successful database migration is confirmed.
+After Admin has successfully logged in once, the Admin account is authenticated from its hashed database record. You may then remove migrated learner entries from `[users]` after confirming the database migration and customer records. Keep the initial Admin Secrets entry until its first successful database migration is confirmed.
 
 ## Manual operation
 
