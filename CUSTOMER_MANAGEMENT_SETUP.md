@@ -39,3 +39,8 @@ After Admin has successfully logged in once, the Admin account is authenticated 
 The new account, subscription, payment and audit tables have RLS enabled and revoke direct access from `anon` and `authenticated`. The trusted Streamlit server accesses them with the server-side service-role key. All password values are stored as bcrypt hashes. The Admin dashboard checks the authenticated role; customer records are not exposed to learners. If a managed customer membership check fails, access is denied.
 
 The current public course offering is Canadian French. Angolan Portuguese remains restricted to the existing internal `Parth Sharma` learner account. No public registration, email registration, payment gateway or automatic collection is added.
+
+
+## Special clients (payment-exempt)
+
+When creating or editing a customer, select **Special client (no payment tracking or revenue reporting)** to make the account payment-exempt. Special clients can still log in, use their assigned course, and remain subject to their manually set subscription start and expiry dates. They are excluded from pending-payment counts, payment history views, payment CSV exports, and revenue totals. The app refuses to record payments against a special-client account. Existing payment records are retained in the database and are hidden from reports while the special-client flag is enabled. This is separate from the internal Parth Sharma account, which does not use customer subscriptions.
