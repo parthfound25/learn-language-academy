@@ -103,7 +103,7 @@ def authenticate(username: str, password: str, legacy_users=None):
             if not hmac.compare_digest(str(expected), password):
                 return None
             is_admin = username.casefold() == ADMIN_USERNAME.casefold()
-            account_type = "internal" if is_admin or username == "Parth Sharma" else "legacy"
+            account_type = "internal" if is_admin or username == "Parth Sharma" else "customer"
             try:
                 payload = {
                     "username": username, "full_name": username,
@@ -115,6 +115,17 @@ def authenticate(username: str, password: str, legacy_users=None):
                 row = client.table("academy_accounts").select(
                     "id,username,full_name,role,account_type"
                 ).eq("username", username).single().execute().data
+                if account_type == "customer":
+                    today = date.today().isoformat()
+                    client.table("academy_subscriptions").insert({
+                        "customer_id": row["id"], "plan": "Custom",
+                        "start_date": today, "expiry_date": today,
+                        "amount_paid": 0, "payment_status": "Pending",
+                        "payment_method": "Other", "transaction_reference": "",
+                        "course_access": ["Canadian French"],
+                        "account_status": "Pending Payment",
+                        "admin_notes": "Migrated legacy account. Administrator must set payment and membership dates before access.",
+                    }).execute()
                 return row
             except Exception:
                 # Concurrent first login may have inserted the same account.
@@ -159,7 +170,7 @@ def get_account_access(username: str):
         if not account.get("is_active"):
             return {"allowed": False, "status": "Suspended", "expiry_date": None,
                     "course_access": [], "account_type": account.get("account_type")}
-        if account.get("account_type") in ("internal", "legacy"):
+        if account.get("account_type") == "internal":
             legacy_courses = ("Canadian French", "Angolan Portuguese") if username == "Parth Sharma" else LIVE_COURSES
             return {"allowed": True, "status": "Active", "expiry_date": None,
                     "course_access": list(legacy_courses), "account_type": account.get("account_type")}
@@ -327,7 +338,8 @@ def update_customer(actor: str, customer_id: str, account_values: dict, subscrip
 
 
 def reset_customer_password(actor: str, customer_id: str, new_password: str):
-    if not _require_admin(actor) or len(new_password) < 10:
+    if (not _require_admin(actor) or len(new_password) < 10
+            or len(new_password.encode("utf-8")) > 72):
         return False
     client = _client()
     if client is None:
@@ -359,6 +371,11 @@ def manage_subscription(actor: str, customer_id: str, action: str, new_expiry=No
             update["account_status"] = actions[action]
         if action == "Renew subscription" or action == "Extend expiry date":
             if not new_expiry:
+                return False
+            current = client.table("academy_subscriptions").select("start_date").eq(
+                "customer_id", customer_id
+            ).single().execute().data
+            if current.get("start_date") and new_expiry < date.fromisoformat(current["start_date"]):
                 return False
             update["expiry_date"] = new_expiry.isoformat()
             update["account_status"] = "Active"
