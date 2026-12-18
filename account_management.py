@@ -669,10 +669,16 @@ def render_customer_management():
             edit_plan = c1.selectbox("Plan", ["Monthly", "Quarterly", "Half-yearly", "Annual", "Custom"], index=["Monthly", "Quarterly", "Half-yearly", "Annual", "Custom"].index(sub.get("plan", "Monthly")) if sub.get("plan") in ["Monthly", "Quarterly", "Half-yearly", "Annual", "Custom"] else 0)
             edit_start = c2.date_input("Start date", value=date.fromisoformat(sub["start_date"]) if sub.get("start_date") else today)
             edit_expiry = c3.date_input("Expiry date", value=date.fromisoformat(sub["expiry_date"]) if sub.get("expiry_date") else today)
-            c1, c2 = st.columns(2)
-            edit_amount = c1.number_input("Amount paid (₹)", min_value=0.0, value=float(sub.get("amount_paid") or 0), step=1.0)
-            edit_method = st.selectbox("Payment method", ["UPI", "Bank transfer", "Cash", "Card", "Other"], index=["UPI", "Bank transfer", "Cash", "Card", "Other"].index(sub.get("payment_method", "Other")) if sub.get("payment_method") in ["UPI", "Bank transfer", "Cash", "Card", "Other"] else 4)
-            edit_ref = st.text_input("Transaction reference", value=sub.get("transaction_reference", ""))
+            if special_client_edit:
+                edit_amount = float(sub.get("amount_paid") or 0)
+                edit_method = sub.get("payment_method", "Other")
+                edit_ref = sub.get("transaction_reference", "")
+                st.info("Special client: payment fields are hidden and existing records are retained.")
+            else:
+                c1, c2 = st.columns(2)
+                edit_amount = c1.number_input("Amount paid (₹)", min_value=0.0, value=float(sub.get("amount_paid") or 0), step=1.0)
+                edit_method = c1.selectbox("Payment method", ["UPI", "Bank transfer", "Cash", "Card", "Other"], index=["UPI", "Bank transfer", "Cash", "Card", "Other"].index(sub.get("payment_method", "Other")) if sub.get("payment_method") in ["UPI", "Bank transfer", "Cash", "Card", "Other"] else 4)
+                edit_ref = c2.text_input("Transaction reference", value=sub.get("transaction_reference", ""))
             edit_notes = st.text_area("Admin notes", value=sub.get("admin_notes", ""))
             save_edit = st.form_submit_button("Save customer changes", type="primary")
         if save_edit:
@@ -732,7 +738,7 @@ def render_customer_management():
         st.dataframe([{"Date": p["paid_on"], "Amount": p["amount"], "Method": p["payment_method"],
                        "Reference": p.get("transaction_reference"), "Confirmed by": p["confirmed_by"],
                        "Notes": p.get("notes")} for p in payments], use_container_width=True, hide_index=True)
-        else:
+    else:
         st.info("Special client: payment entry and payment history are disabled for this account.")
 
     import csv, io
