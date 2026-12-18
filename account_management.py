@@ -49,6 +49,20 @@ def _verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
+def _require_admin(actor: str) -> bool:
+    """Re-check administrator role in the database before every privileged mutation."""
+    client = _client()
+    if client is None:
+        return False
+    try:
+        row = client.table("academy_accounts").select("role,is_active").eq(
+            "username", actor
+        ).single().execute().data
+        return bool(row and row.get("role") == "admin" and row.get("is_active"))
+    except Exception:
+        return False
+
+
 def _audit(actor: str, customer_id, action: str, details=None):
     client = _client()
     if client is None:
@@ -190,6 +204,8 @@ def _subscription_map():
 
 
 def create_customer(actor: str, values: dict):
+    if not _require_admin(actor):
+        return False, "Administrator permission is required."
     client = _client()
     username = values["username"].strip()
     if client is None:
@@ -251,15 +267,30 @@ def create_customer(actor: str, values: dict):
 
 
 def update_customer(actor: str, customer_id: str, account_values: dict, subscription_values: dict):
+    if not _require_admin(actor):
+        return False
     client = _client()
     if client is None:
         return False
     try:
+        existing = client.table("academy_accounts").select("username").eq("id", customer_id).single().execute().data
+        old_username = existing["username"]
+        new_username = account_values["username"].strip()
+        if not new_username or subscription_values["expiry_date"] < subscription_values["start_date"]:
+            return False
         client.table("academy_accounts").update({
             "full_name": account_values["full_name"].strip(),
-            "username": account_values["username"].strip(),
+            "username": new_username,
             "country": account_values["country"],
         }).eq("id", customer_id).execute()
+        if old_username != new_username:
+            # Progress and activity are username-keyed in the existing app.
+            # Move those records with the account rename and invalidate old sessions.
+            client.table("learner_progress").update({"username": new_username}).eq("username", old_username).execute()
+            client.table("learner_sessions").update({
+                "username": new_username, "status": "logged_out", "logout_at": _now().isoformat()
+            }).eq("username", old_username).eq("status", "active").is_("logout_at", "null").execute()
+            client.table("learner_activity_events").update({"username": new_username}).eq("username", old_username).execute()
         client.table("academy_subscriptions").update({
             "plan": subscription_values["plan"],
             "start_date": subscription_values["start_date"].isoformat(),
@@ -281,7 +312,7 @@ def update_customer(actor: str, customer_id: str, account_values: dict, subscrip
 
 
 def reset_customer_password(actor: str, customer_id: str, new_password: str):
-    if len(new_password) < 10:
+    if not _require_admin(actor) or len(new_password) < 10:
         return False
     client = _client()
     if client is None:
@@ -297,6 +328,8 @@ def reset_customer_password(actor: str, customer_id: str, new_password: str):
 
 
 def manage_subscription(actor: str, customer_id: str, action: str, new_expiry=None, new_plan=None):
+    if not _require_admin(actor):
+        return False
     client = _client()
     if client is None:
         return False
@@ -336,6 +369,8 @@ def manage_subscription(actor: str, customer_id: str, action: str, new_expiry=No
 
 def record_payment(actor: str, customer_id: str, amount: float, paid_on: date,
                    method: str, reference: str, notes: str):
+    if not _require_admin(actor):
+        return False
     client = _client()
     if client is None or amount <= 0:
         return False
