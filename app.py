@@ -10,6 +10,7 @@ from c1_lessons import C1_LESSONS
 from c2_lessons import C2_LESSONS
 from curriculum_extensions import EXTENSION_LESSONS
 from angolan_portuguese_lessons import PORTUGUESE_LESSONS
+from language_access import available_learning_languages
 from activity_tracking import (
     end_session, get_admin_activity_data, heartbeat_session,
     latest_language_for_user, load_progress_snapshot, log_activity_event,
@@ -81,7 +82,6 @@ except Exception:
     configured_users = {}
 
 ADMIN_USERNAME = "Admin"
-AVAILABLE_LEARNING_LANGUAGES = ("Canadian French", "Angolan Portuguese")
 
 if not configured_users:
     st.title("🍀 Learn Language Academy by Parth")
@@ -111,7 +111,7 @@ if not st.session_state.get("active_user"):
                 st.session_state.page = "Admin Dashboard"
             else:
                 preferred_language = st.session_state.get(f"learner_{username}_selected_language", "") or latest_language_for_user(username)
-                if preferred_language not in AVAILABLE_LEARNING_LANGUAGES:
+                if preferred_language not in available_learning_languages(username):
                     preferred_language = ""
                 st.session_state.selected_language = preferred_language
                 if preferred_language:
@@ -721,11 +721,11 @@ def sync_navigation_page():
 # A learner may have no saved language yet (or a legacy/invalid preference).
 # Ask them to choose an available course before rendering language-dependent UI.
 if not is_admin_user and st.session_state.get("selected_language") not in {
-    name for name, details in LANGUAGES.items() if details["status"] == "available"
+    name for name in available_learning_languages(st.session_state.active_user)
 }:
     st.title("🍀 Learn Language Academy")
     st.subheader("Choose your learning language")
-    available_languages = [name for name, details in LANGUAGES.items() if details["status"] == "available"]
+    available_languages = list(available_learning_languages(st.session_state.active_user))
     chosen_language = st.radio("Available courses", available_languages, horizontal=True)
     st.caption("Your progress is kept separately for each learning language.")
     if st.button("Continue", type="primary", use_container_width=True):
@@ -1753,7 +1753,7 @@ elif page == "Settings":
     page_header("YOUR ACCOUNT", "Settings", "Manage your learning preferences. Progress is separated by username during this development phase.")
     st.text_input("Username", value=st.session_state.active_user, disabled=True)
     st.text_input("Native language", value="English", disabled=True)
-    language_choices = [name for name, details in LANGUAGES.items() if details["status"] == "available"]
+    language_choices = list(available_learning_languages(st.session_state.active_user))
     current_language = st.session_state.selected_language if st.session_state.selected_language in language_choices else language_choices[0]
     new_language = st.selectbox("Learning language", language_choices, index=language_choices.index(current_language), key="settings_learning_language")
     if st.button("Save language preference", type="primary"):
