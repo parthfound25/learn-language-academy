@@ -999,7 +999,9 @@ if page in ("Admin Dashboard", "Learner Activity Dashboard"):
             st.error("Could not load learner activity data. Check the Supabase migration and Streamlit Secrets.")
         else:
             managed_accounts = get_management_data()
-            managed_names = [row.get("username") for row in (managed_accounts or {}).get("accounts", [])]
+            managed_names = (managed_accounts or {}).get("all_usernames", [
+                row.get("username") for row in (managed_accounts or {}).get("accounts", [])
+            ])
             learner_names = sorted(set(
                 [name for name in configured_users if name.casefold() != ADMIN_USERNAME.casefold()]
                 + [name for name in managed_names if name]
