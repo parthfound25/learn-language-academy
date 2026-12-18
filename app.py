@@ -18,7 +18,7 @@ from activity_tracking import (
     start_session, tracking_available,
 )
 from account_management import (
-    authenticate, get_account_access, render_customer_management,
+    authenticate, get_account_access, get_management_data, render_customer_management,
 )
 
 st.set_page_config(
@@ -733,7 +733,10 @@ def mark_lesson_complete(lesson_id):
 refresh_achievements()
 
 # Sidebar
-is_admin_user = st.session_state.get("active_role") == "admin"
+is_admin_user = (
+    st.session_state.get("active_role") == "admin"
+    and st.session_state.active_user.casefold() == ADMIN_USERNAME.casefold()
+)
 
 
 def sync_navigation_page():
@@ -988,7 +991,12 @@ if page == "Admin Dashboard":
         if data is None:
             st.error("Could not load learner activity data. Check the Supabase migration and Streamlit Secrets.")
         else:
-            learner_names = sorted(name for name in configured_users if name.casefold() != ADMIN_USERNAME.casefold())
+            managed_accounts = get_management_data()
+            managed_names = [row.get("username") for row in (managed_accounts or {}).get("accounts", [])]
+            learner_names = sorted(set(
+                [name for name in configured_users if name.casefold() != ADMIN_USERNAME.casefold()]
+                + [name for name in managed_names if name]
+            ))
             learner_set = set(learner_names)
             progress_rows = [row for row in data["progress"] if row.get("username") in learner_set]
             session_rows = [row for row in data["sessions"] if row.get("username") in learner_set]
