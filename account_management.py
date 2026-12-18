@@ -471,8 +471,12 @@ def record_payment(actor: str, customer_id: str, amount: float, paid_on: date,
         }).execute()
         payment_id = payment.data[0]["id"] if payment.data else None
         try:
+            current = client.table("academy_subscriptions").select("amount_paid").eq(
+                "customer_id", customer_id
+            ).single().execute().data
+            cumulative_paid = float(current.get("amount_paid") or 0) + float(amount)
             client.table("academy_subscriptions").update({
-                "payment_status": "Received", "amount_paid": float(amount),
+                "payment_status": "Received", "amount_paid": cumulative_paid,
                 "payment_method": method, "transaction_reference": reference.strip(),
             }).eq("customer_id", customer_id).execute()
         except Exception:
