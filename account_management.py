@@ -227,6 +227,7 @@ def create_customer(actor: str, values: dict):
         return False, "Expiry date cannot be before the subscription start date."
     if values["payment_status"] == "Received" and float(values["amount_paid"]) <= 0:
         return False, "Enter the confirmed amount received, or mark payment as pending."
+    created_customer_id = None
     try:
         client.table("academy_accounts").insert({
             "username": username, "full_name": values["full_name"].strip(),
@@ -237,6 +238,7 @@ def create_customer(actor: str, values: dict):
         account = client.table("academy_accounts").select("id").eq(
             "username", username
         ).single().execute().data
+        created_customer_id = account["id"]
         client.table("academy_subscriptions").insert({
             "customer_id": account["id"], "plan": values["plan"],
             "start_date": values["start_date"].isoformat(),
@@ -263,12 +265,15 @@ def create_customer(actor: str, values: dict):
         })
         return True, "Customer account created. Share the username and password privately; the password cannot be retrieved later."
     except Exception as exc:
-        # Best-effort rollback if the subscription insert failed.
-        try:
-            found = client.table("academy_accounts").select("id").eq("username", username).single().execute().data
-            client.table("academy_accounts").delete().eq("id", found["id"]).execute()
-        except Exception:
-            pass
+        # Roll back only the account created by this request. Never delete a
+        # pre-existing account when the initial username insert hits a duplicate.
+        if created_customer_id:
+            try:
+                client.table("academy_payments").delete().eq("customer_id", created_customer_id).execute()
+                client.table("academy_subscriptions").delete().eq("customer_id", created_customer_id).execute()
+                client.table("academy_accounts").delete().eq("id", created_customer_id).execute()
+            except Exception:
+                pass
         message = str(exc).lower()
         if "duplicate" in message or "unique" in message:
             return False, "That username already exists."
@@ -383,16 +388,22 @@ def record_payment(actor: str, customer_id: str, amount: float, paid_on: date,
     if client is None or amount <= 0:
         return False
     try:
-        client.table("academy_payments").insert({
+        payment = client.table("academy_payments").insert({
             "customer_id": customer_id, "amount": float(amount),
             "paid_on": paid_on.isoformat(), "payment_method": method,
             "transaction_reference": reference.strip(), "notes": notes.strip(),
             "confirmed_by": actor,
         }).execute()
-        client.table("academy_subscriptions").update({
-            "payment_status": "Received", "amount_paid": float(amount),
-            "payment_method": method, "transaction_reference": reference.strip(),
-        }).eq("customer_id", customer_id).execute()
+        payment_id = payment.data[0]["id"] if payment.data else None
+        try:
+            client.table("academy_subscriptions").update({
+                "payment_status": "Received", "amount_paid": float(amount),
+                "payment_method": method, "transaction_reference": reference.strip(),
+            }).eq("customer_id", customer_id).execute()
+        except Exception:
+            if payment_id is not None:
+                client.table("academy_payments").delete().eq("id", payment_id).execute()
+            raise
         _audit(actor, customer_id, "payment_recorded", {
             "amount": float(amount), "paid_on": paid_on.isoformat(),
             "method": method, "reference": reference.strip(),
